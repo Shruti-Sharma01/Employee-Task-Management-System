@@ -55,6 +55,9 @@ class TaskSerializer(serializers.ModelSerializer):
         from django.db.models import Sum
         from django.utils import timezone
         completed = obj.time_entries.filter(end_time__isnull=False).aggregate(total=Sum("duration_seconds"))["total"] or 0
+        # If task is pending, it cannot have an active ticking duration
+        if obj.status == Task.Status.PENDING:
+            return completed
         now = timezone.now()
         active_secs = 0
         for ae in obj.time_entries.filter(end_time__isnull=True):
@@ -63,6 +66,9 @@ class TaskSerializer(serializers.ModelSerializer):
         return completed + active_secs
 
     def get_active_timer(self, obj):
+        # Pending tasks must never report an active timer
+        if obj.status == Task.Status.PENDING:
+            return None
         request = self.context.get("request")
         user = request.user if request and request.user.is_authenticated else None
         active = None

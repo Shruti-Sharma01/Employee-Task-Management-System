@@ -15,6 +15,7 @@
     'use strict';
 
     let currentDrawerTaskId = null;
+    let currentDrawerTaskObj = null;
     let isDrawerOpen = false;
 
     // ── Inject Drawer HTML into Document ─────────────────────────
@@ -121,7 +122,7 @@
                                     </button>
                                 </div>
                             </div>
-                            <div style="font-size:0.75rem;color:var(--color-text-muted,#64748b);margin-top:8px;display:flex;align-items:center;gap:6px;">
+                            <div id="drawerTimerHintText" style="font-size:0.75rem;color:var(--color-text-muted,#64748b);margin-top:8px;display:flex;align-items:center;gap:6px;">
                                 <span>⚡</span> Timer automatically starts when you accept the task and pauses when completed.
                             </div>
                         </div>
@@ -347,6 +348,7 @@
         document.body.style.overflow = '';
         stopDrawerTimerTicker();
         currentDrawerTaskId = null;
+        currentDrawerTaskObj = null;
         isDrawerOpen = false;
     };
 
@@ -369,7 +371,10 @@
         }
 
         // Render cached data immediately
-        if (task) renderTaskDetails(task);
+        if (task) {
+            currentDrawerTaskObj = task;
+            renderTaskDetails(task);
+        }
 
         // Fetch fresh details from API
         if (typeof apiRequest === 'function') {
@@ -377,6 +382,7 @@
                 const res = await apiRequest(`/tasks/${taskId}/`);
                 if (res.ok && res.data) {
                     const freshTask = res.data?.data || res.data;
+                    currentDrawerTaskObj = freshTask;
                     renderTaskDetails(freshTask);
                 }
             } catch (err) {
@@ -1432,22 +1438,55 @@
             const entriesData = payload.entries || [];
             const entries = Array.isArray(entriesData.results) ? entriesData.results : (Array.isArray(entriesData) ? entriesData : []);
 
-            badgeEl.textContent = formatTimeDuration(totalSecs);
+            const taskStatus = (currentDrawerTaskObj?.status || '').toLowerCase().replace('_', '-');
+            const isPending = taskStatus === 'pending';
+            const isLocked = ['completed', 'rejected', 'aborted', 'cancelled'].includes(taskStatus);
 
-            // Check if there is an active timer for this task
-            const activeEntry = entries.find(e => !e.end_time);
-            if (activeEntry) {
-                startBtn.style.display = 'none';
-                stopBtn.style.display = 'inline-flex';
-                startDrawerTimerTicker(activeEntry.start_time, completedSecs, badgeEl);
-            } else {
-                startBtn.style.display = 'inline-flex';
-                startBtn.innerHTML = '▶ Resume Timer';
-                stopBtn.style.display = 'none';
+            badgeEl.textContent = formatTimeDuration(isPending ? completedSecs : totalSecs);
+
+            const displayEl = document.getElementById('drawerTimerDisplay');
+            const hintEl = document.getElementById('drawerTimerHintText');
+
+            if (isPending) {
+                // Task is NOT accepted yet -> Timer MUST NOT run!
                 stopDrawerTimerTicker();
-                const displayEl = document.getElementById('drawerTimerDisplay');
+                startBtn.style.display = 'none';
+                stopBtn.style.display = 'none';
                 if (displayEl) {
-                    displayEl.textContent = formatTimerClock(totalSecs);
+                    displayEl.textContent = formatTimerClock(completedSecs);
+                }
+                if (hintEl) {
+                    hintEl.innerHTML = '<span>⏳</span> <em>Timer will start automatically once you accept this task.</em>';
+                }
+            } else if (isLocked) {
+                stopDrawerTimerTicker();
+                startBtn.style.display = 'none';
+                stopBtn.style.display = 'none';
+                if (displayEl) {
+                    displayEl.textContent = formatTimerClock(completedSecs);
+                }
+                if (hintEl) {
+                    hintEl.innerHTML = '<span>🔒</span> <em>Task is completed or closed. Work timer is stopped.</em>';
+                }
+            } else {
+                // Task is In-Progress
+                if (hintEl) {
+                    hintEl.innerHTML = '<span>⚡</span> Timer automatically starts when you accept the task and pauses when completed.';
+                }
+                // Check if there is an active timer for this task
+                const activeEntry = entries.find(e => !e.end_time);
+                if (activeEntry) {
+                    startBtn.style.display = 'none';
+                    stopBtn.style.display = 'inline-flex';
+                    startDrawerTimerTicker(activeEntry.start_time, completedSecs, badgeEl);
+                } else {
+                    startBtn.style.display = 'inline-flex';
+                    startBtn.innerHTML = '▶ Resume Timer';
+                    stopBtn.style.display = 'none';
+                    stopDrawerTimerTicker();
+                    if (displayEl) {
+                        displayEl.textContent = formatTimerClock(totalSecs);
+                    }
                 }
             }
 
@@ -1491,6 +1530,10 @@
 
     window._drawerStartTimer = async function () {
         if (!currentDrawerTaskId) return;
+        if ((currentDrawerTaskObj?.status || '').toLowerCase() === 'pending') {
+            alert('You must accept the task first before starting the work timer.');
+            return;
+        }
         const btn = document.getElementById('drawerTimerStartBtn');
         if (btn) btn.disabled = true;
 

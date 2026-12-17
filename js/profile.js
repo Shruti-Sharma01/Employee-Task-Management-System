@@ -5,10 +5,17 @@
 // Bulletproof SVG default avatar (guaranteed never to 404 or trigger error loops)
 const DEFAULT_AVATAR = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='50' fill='%23E2E8F0'/><circle cx='50' cy='38' r='20' fill='%2394A3B8'/><path d='M50 62c-20 0-36 12-36 28h72c0-16-16-28-36-28z' fill='%2394A3B8'/></svg>";
 
-document.addEventListener('DOMContentLoaded', async () => {
+async function initProfilePage() {
     initNavigation();
     initLogout();
 
+    // 1. Instant render from local cache so user never sees '—'
+    const cachedUser = getCurrentUser();
+    if (cachedUser) {
+        loadProfileData(cachedUser);
+    }
+
+    // 2. Fetch fresh user details from API
     if (typeof apiRequest === 'function' && localStorage.getItem('etm_access_token')) {
         try {
             const res = await apiRequest('/auth/profile/');
@@ -21,20 +28,35 @@ document.addEventListener('DOMContentLoaded', async () => {
                     username: u.username,
                     email: u.email,
                     fullName: `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.username,
-                    role: u.role || existing.role
+                    role: u.role || existing.role,
+                    department: u.department || existing.department || 'General'
                 };
                 localStorage.setItem('etm_current_user', JSON.stringify(updated));
+                loadProfileData(updated);
             }
         } catch (e) {
             console.warn('Profile sync deferred:', e);
         }
+
+        // Fetch fresh tasks to ensure completed tasks count is accurate
+        if (typeof fetchTasksFromAPI === 'function') {
+            try {
+                await fetchTasksFromAPI();
+                loadProfileData(getCurrentUser());
+            } catch (_) {}
+        }
     }
 
-    const currentUser = getCurrentUser();
-    loadProfileData(currentUser);
+    // 3. Setup avatar click and edit modal
     setupQuickClickAvatar();
     setupModalAvatar();
-});
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initProfilePage);
+} else {
+    initProfilePage();
+}
 
 /**
  * Get current session user with safe fallback
@@ -79,10 +101,13 @@ function loadProfileData(user) {
     const picEl = document.getElementById('profilePicture');
     const completedCountEl = document.getElementById('profileCompletedCount');
 
-    if (nameEl) nameEl.textContent = currentUser.fullName || currentUser.username;
+    const displayName = currentUser.fullName || 
+        `${currentUser.first_name || ''} ${currentUser.last_name || ''}`.trim() || 
+        currentUser.username || '—';
+    if (nameEl) nameEl.textContent = displayName;
     if (emailEl) emailEl.textContent = currentUser.email || '—';
-    if (deptEl) deptEl.textContent = currentUser.department || '—';
-    if (roleEl) roleEl.textContent = currentUser.role || '—';
+    if (deptEl) deptEl.textContent = currentUser.department || 'General';
+    if (roleEl) roleEl.textContent = (currentUser.role || '—').toUpperCase();
 
     // FIX: Set onerror to null first to completely prevent infinite repaint loops
     if (picEl) {
@@ -163,14 +188,6 @@ function showToast(message, type) {
     toast.textContent = message;
     toast.style.display = 'inline-flex';
     setTimeout(() => { toast.style.display = 'none'; }, 2500);
-}
-
-    toast.textContent = message;
-    toast.style.opacity = '1';
-
-    setTimeout(() => {
-        toast.style.opacity = '0';
-    }, 2500);
 }
 
 /**

@@ -716,6 +716,8 @@ document.addEventListener('DOMContentLoaded', () => {
             let hasActive = false;
 
             tasks.forEach(task => {
+                const isPending = (task.status || '').toLowerCase() === 'pending';
+                if (isPending) return;
                 if (task.active_timer && task.active_timer.start_time) {
                     hasActive = true;
                     const startMs = new Date(task.active_timer.start_time).getTime();
@@ -837,8 +839,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
 
-            let currentTotalSecs = task.total_duration_seconds || 0;
-            if (task.active_timer && task.active_timer.start_time) {
+            const isPending = (task.status || '').toLowerCase() === 'pending';
+            let currentTotalSecs = isPending ? (task.completed_duration_seconds || 0) : (task.total_duration_seconds || 0);
+            if (!isPending && task.active_timer && task.active_timer.start_time) {
                 const startMs = new Date(task.active_timer.start_time).getTime();
                 const activeElapsed = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
                 currentTotalSecs = Math.max(currentTotalSecs, (task.completed_duration_seconds || 0) + activeElapsed);
@@ -859,7 +862,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <td style="white-space:nowrap;">
                     <span class="time-pill-badge" id="task-time-badge-${escapeHtml(task.id)}" style="cursor:pointer;" onclick="openTaskDrawer('${escapeHtml(task.id)}')" title="Click to view work timer">
                         ⏱️ <span class="task-time-val">${formatTimeDuration(currentTotalSecs)}</span>
-                        ${task.active_timer ? '<span class="timer-running-dot" style="margin-left:4px;" title="Timer active"></span>' : ''}
+                        ${!isPending && task.active_timer ? '<span class="timer-running-dot" style="margin-left:4px;" title="Timer active"></span>' : ''}
                     </span>
                 </td>
                 <td style="white-space:nowrap;">${getStatusBadge(task.status)}</td>
@@ -994,8 +997,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
 
-            let kanbanTotalSecs = task.total_duration_seconds || 0;
-            if (task.active_timer && task.active_timer.start_time) {
+            let kanbanTotalSecs = isPending ? (task.completed_duration_seconds || 0) : (task.total_duration_seconds || 0);
+            if (!isPending && task.active_timer && task.active_timer.start_time) {
                 const startMs = new Date(task.active_timer.start_time).getTime();
                 const activeElapsed = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
                 kanbanTotalSecs = Math.max(kanbanTotalSecs, (task.completed_duration_seconds || 0) + activeElapsed);
@@ -1016,7 +1019,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <span title="Due Date">📅 ${escapeHtml(task.dueDate || 'No due date')}</span>
                     <span title="Total Time Spent" class="time-pill-badge" id="kanban-time-badge-${escapeHtml(task.id)}" style="font-size:0.7rem;">
                         ⏱️ <span class="task-time-val">${formatTimeDuration(kanbanTotalSecs)}</span>
-                        ${task.active_timer ? '<span class="timer-running-dot" style="margin-left:3px;"></span>' : ''}
+                        ${!isPending && task.active_timer ? '<span class="timer-running-dot" style="margin-left:3px;"></span>' : ''}
                     </span>
                 </div>
                 <div class="kanban-card-actions">

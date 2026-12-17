@@ -214,6 +214,11 @@ class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
                 task.accepted_at = None
                 task.completed_at = None
                 task.save(update_fields=["status", "accepted_at", "completed_at", "updated_at"])
+
+        # Auto-stop running timers if task is PENDING or reset to PENDING
+        if task.status == Task.Status.PENDING:
+            for active in TimeEntry.objects.filter(task=task, end_time__isnull=True):
+                active.stop()
         if old_deadline != task.deadline:
             log_task_activity(
                 task, request.user, "DEADLINE_CHANGED",
@@ -1221,18 +1226,18 @@ class TaskTimerStartView(generics.GenericAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Cannot start timer if task is PENDING — must accept task first
+        if task.status == Task.Status.PENDING:
+            from rest_framework.response import Response
+            return Response(
+                {"success": False, "message": "Cannot track time on a pending task. Please accept the task first."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         # If employee, must be assigned to them
         if request.user.role == User.Role.EMPLOYEE and task.assigned_to:
             if task.assigned_to.user_id != request.user.id:
                 raise PermissionDenied("You can only track time for tasks assigned to you.")
-
-        # If pending, auto-accept task if employee starts timer
-        if task.status == Task.Status.PENDING and request.user.role == User.Role.EMPLOYEE:
-            task.status = Task.Status.IN_PROGRESS
-            task.accepted_at = timezone.now()
-            task.save(update_fields=["status", "accepted_at", "updated_at"])
-            actor_name = request.user.get_full_name() or request.user.username
-            log_task_activity(task, request.user, "STATUS_CHANGED", f"{actor_name} accepted the task and started timer")
 
         # Auto-stop any active timer for this user
         active_timer = TimeEntry.objects.filter(user=request.user, end_time__isnull=True).first()
@@ -1306,6 +1311,12 @@ class ActiveTimerView(generics.GenericAPIView):
     def get(self, request):
         active = TimeEntry.objects.filter(user=request.user, end_time__isnull=True).select_related("task").first()
         if active:
+            # If the task is pending, automatically stop this orphaned timer!
+            if active.task.status == Task.Status.PENDING:
+                active.stop()
+                active = None
+
+        if active:
             return success_response("Active timer found", {
                 "active": True,
                 "timer": TimeEntrySerializer(active).data,
@@ -1331,6 +1342,12 @@ class TaskTimeEntryListCreateView(generics.ListCreateAPIView):
         return TimeEntry.objects.filter(task=self.get_task()).select_related("user")
 
     def list(self, request, *args, **kwargs):
+        task = self.get_task()
+        # If task is PENDING, auto-stop any dangling active timer!
+        if task.status == Task.Status.PENDING:
+            for ae in TimeEntry.objects.filter(task=task, end_time__isnull=True):
+                ae.stop()
+
         response = super().list(request, *args, **kwargs)
         from django.db.models import Sum
         from django.utils import timezone
@@ -1338,9 +1355,10 @@ class TaskTimeEntryListCreateView(generics.ListCreateAPIView):
         completed_secs = qs.filter(end_time__isnull=False).aggregate(total=Sum("duration_seconds"))["total"] or 0
         now = timezone.now()
         active_secs = 0
-        for ae in qs.filter(end_time__isnull=True):
-            if ae.start_time:
-                active_secs += max(0, int((now - ae.start_time).total_seconds()))
+        if task.status != Task.Status.PENDING:
+            for ae in qs.filter(end_time__isnull=True):
+                if ae.start_time:
+                    active_secs += max(0, int((now - ae.start_time).total_seconds()))
         total_secs = completed_secs + active_secs
         hours = round(total_secs / 3600.0, 2)
         return success_response("Time entries fetched successfully", {

@@ -9,11 +9,17 @@ from .models import User
 class UserProfileSerializer(serializers.ModelSerializer):
     """Safe, read-only view of a user. Never includes the password."""
 
+    department = serializers.SerializerMethodField()
+
     class Meta:
         model = User
         fields = ["id", "username", "email", "first_name", "last_name",
-                  "role", "is_active", "date_joined"]
+                  "role", "department", "is_active", "date_joined"]
         read_only_fields = fields
+
+    def get_department(self, obj):
+        profile = getattr(obj, "employee_profile", None)
+        return profile.department if profile and profile.department else "General"
 
 
 class RegisterSerializer(serializers.ModelSerializer):
